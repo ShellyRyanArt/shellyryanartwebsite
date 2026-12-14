@@ -6,8 +6,16 @@ import {
   fallbackPages,
   fallbackSiteSettings,
 } from "@/content/fallback";
-import { getArtworkCta, getVisiblePrice } from "@/content/presentation";
-import { mergePublishedContent } from "@/sanity/lib/content";
+import {
+  getArtworkCta,
+  getAvailabilityLabel,
+  getVisiblePrice,
+  sortForGallery,
+} from "@/content/presentation";
+import {
+  mergePublishedContent,
+  withDetailAltFallback,
+} from "@/sanity/lib/content";
 
 describe("migrated content snapshot", () => {
   it("keeps every artwork addressable with a unique slug and primary image", () => {
@@ -82,18 +90,94 @@ describe("artwork purchase presentation", () => {
     });
   });
 
-  it("does not show a purchase action for sold or hidden work", () => {
+  it("keeps the gallery link for sold work that has one", () => {
+    const artwork = { ...fallbackArtworks[0], availability: "sold" as const };
+    expect(getArtworkCta(artwork)).toEqual({
+      href: artwork.purchaseUrl,
+      label: artwork.purchaseButtonLabel,
+      external: true,
+    });
+  });
+
+  it("does not show a purchase action for unlinked sold, not-for-sale, or hidden work", () => {
     expect(
-      getArtworkCta({ ...fallbackArtworks[0], availability: "sold" }),
+      getArtworkCta({
+        ...fallbackArtworks[0],
+        availability: "sold",
+        purchaseUrl: undefined,
+      }),
+    ).toBeNull();
+    expect(
+      getArtworkCta({ ...fallbackArtworks[0], availability: "not-for-sale" }),
     ).toBeNull();
     expect(
       getArtworkCta({ ...fallbackArtworks[0], isVisible: false }),
     ).toBeNull();
   });
 
+  it("hides the status label only for sold work", () => {
+    expect(getAvailabilityLabel("sold")).toBeNull();
+    expect(getAvailabilityLabel("available")).toBe("Available");
+    expect(getAvailabilityLabel("reserved")).toBe("Reserved");
+    expect(getAvailabilityLabel("not-for-sale")).toBe("Not for sale");
+  });
+
   it("only exposes a formatted price when the editor enables it", () => {
     const artwork = { ...fallbackArtworks[0], price: 4800 };
     expect(getVisiblePrice({ ...artwork, showPrice: false })).toBeNull();
     expect(getVisiblePrice({ ...artwork, showPrice: true })).toBe("$4,800");
+  });
+});
+
+describe("close-up image text", () => {
+  it("fills blank close-up descriptions from the artwork title", () => {
+    expect(
+      withDetailAltFallback(
+        [
+          { src: "/a.jpg" },
+          { src: "/b.jpg", alt: "   " },
+          { src: "/c.jpg", alt: "Orange claw" },
+        ],
+        "Tide Walker",
+      ),
+    ).toEqual([
+      { src: "/a.jpg", alt: "Detail of Tide Walker" },
+      { src: "/b.jpg", alt: "Detail of Tide Walker" },
+      { src: "/c.jpg", alt: "Orange claw" },
+    ]);
+  });
+
+  it("drops close-ups that have no uploaded image", () => {
+    expect(withDetailAltFallback([{ alt: "Empty" }], "Tide Walker")).toEqual(
+      [],
+    );
+  });
+});
+
+describe("gallery order", () => {
+  it("lists available work first, then reserved, then sold, keeping display order within each group", () => {
+    const base = fallbackArtworks[0];
+    const make = (slug: string, availability: typeof base.availability) => ({
+      ...base,
+      id: slug,
+      slug,
+      availability,
+    });
+    const input = [
+      make("sold-a", "sold"),
+      make("avail-a", "available"),
+      make("nfs-a", "not-for-sale"),
+      make("reserved-a", "reserved"),
+      make("avail-b", "available"),
+      make("sold-b", "sold"),
+    ];
+    expect(sortForGallery(input).map((artwork) => artwork.slug)).toEqual([
+      "avail-a",
+      "avail-b",
+      "reserved-a",
+      "sold-a",
+      "nfs-a",
+      "sold-b",
+    ]);
   });
 });
